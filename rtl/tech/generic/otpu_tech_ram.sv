@@ -2,6 +2,9 @@
 // them; rtl/tech/asic/otpu_tech_ram.sv has the same modules on SRAM macros. Every large memory of
 // the core goes through one of these, so a target's file list picks the cells
 // (docs/superpowers/specs/2026-10-10-multi-target-design.md, D4 and D5).
+// 技术 RAM、行为级（rtl/tech/generic）：Verilator、yosys 以及 FPGA 流程会使用它们；
+// rtl/tech/asic/otpu_tech_ram.sv 中包含相同的 SRAM 宏模块。内核中的每个大型存储器
+// 都会经过其中之一，因此目标的文件列表会选择相应的单元
 //
 // All reads are synchronous and registered with an enable: rd holds while re (en) is low. A read
 // of the word written at the same edge returns the old word here (read-first); the macros do not

@@ -713,6 +713,14 @@ module otpu_mxu
   // is delayed k + j (shift registers) into the DSP's B register. Along D: chains of CLS products,
   // one per DSP48 (otpu_pe: M register, P = PCIN + M); a chain's end (S0 + CLS + 2 + j, in the
   // column end's input registers) is one group's sum. Exact integers.
+  // ---- 收缩期数组（docs/mxu_systolic.md）。该数据块被解码一次（S1），位置 i
+  // 根据其链级 k = i % CLS 进行延迟，随后权重每列移动一个寄存器步长：
+  // 列 j 在列 0 之后 j 个时钟周期才能看到这些权重。两条数据流同时流动：
+  // 低位块（或非 PAIR 进阶的 4 位下半部分）以及 PAIR 的上半部分；每列在其 DSP 的
+  // 预加法器中各处理一个（A = 低位，D = 高位，INMODE 由其每条命令的 hi0[j] 决定）。
+  // 第 j 列的激活字节 i 经 k + j 个移位寄存器延迟后写入 DSP 的 B 寄存器。
+  // 沿 D 方向：CLS 乘积链，每个 DSP48 一条（otpu_pe：M 寄存器，P = PCIN + M）；
+  // 一条链的末端（S0 + CLS + 2 + j，位于列末端的输入寄存器中）即为一组的结果之和。精确整数。
   logic [D-1:0][15:0] wd;                             // S1: {high block, low block / half}
   always_ff @(posedge clk)
     for (int i = 0; i < D; i++) wd[i] <= {wsel(w0, i, 1'b1, wf0), wsel(w0, i, m0.h, wf0)};
@@ -1580,6 +1588,11 @@ endmodule
 //   y  = (v * sw) * sa       two otpu_fmul (sa: Sa * 2^-W, already scaled)
 // Latency 4 + 2 LM: |x| | leading zeros | normalize | round | x sw (LM) | x sa (LM). Every
 // register advances with en (the MXU's TMEM grant).
+// 共享的尾声通道（docs/mx_mxu.md 4）：每个周期一个结果，每个输出一次：
+//   v  = i2f48(x)            四舍五入到最接近的偶数（|x| < 2^47：正常值或零，无溢出）
+//   y  = (v * sw) * sa       两个 otpu_fmul 操作（sa：Sa * 2^-W，已缩放）
+// 延迟 4 + 2 LM：|x| | 前导零 | 归一化 | 舍入 | x sw (LM) | x sa (LM)。
+// 每次寄存器都随 en（MXU 的 TMEM 授予）向前推进。
 module otpu_mx_lane
   import otpu_fp::*;
 #(parameter int LM = 2) (
@@ -1633,6 +1646,8 @@ endmodule
 
 // Simple dual-port block RAM, registered read with enable (read-first: a read of the word
 // written at the same edge returns the old word).
+// 简单的双端口块式RAM，带使能信号的寄存器读操作
+//（先读模式：在同一沿读取已写入的字时，将返回旧的字）。
 module otpu_ram_sdp #(parameter int W = 32, parameter int N = 1024) (
   input  logic                 clk,
   input  logic                 we,
@@ -1650,6 +1665,9 @@ endmodule
 // N-cycle delay line with an enable: no reset and no forced last flip-flop (unlike otpu_delay), so
 // a long one maps to shift-register LUTs and its last stage may move into a DSP48's input register
 // (the systolic MXU's operand skews)
+// 带使能信号的 N 周期延迟线：不重置且不强制设置最后一个触发器（与 otpu_delay 不同），
+// 因此较长的延迟线可映射到移位寄存器 LUT，其最后一级可移入 DSP48 的输入寄存器
+//（这会导致心室型 MXU 的操作数时序偏差）
 module otpu_skew #(parameter int W = 8, parameter int N = 1) (
   input  logic         clk,
   input  logic         en,

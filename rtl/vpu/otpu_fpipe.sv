@@ -18,6 +18,8 @@ module otpu_delay #(parameter int W = 32, parameter int N = 1) (
 );
   // The last stage is a flip-flop, not part of a shift-register LUT: an SRL's clock-to-out is
   // ~1.5 ns, too slow in front of the multipliers and adders these lines feed.
+  // 最后一级是一个触发器，不属于移位寄存器查找表（LUT）的一部分：SRL的时钟到输出时间为
+  // 约1.5 ns，对于这些线路所连接的乘法器和加法器而言，这个速度太慢了。
   if (N == 0) begin : g_wire
     assign q = d;
   end else if (N == 1) begin : g_one
@@ -30,7 +32,7 @@ module otpu_delay #(parameter int W = 32, parameter int N = 1) (
     always_ff @(posedge clk) if (en) begin
       r[0] <= d;
       for (int k = 1; k < N - 1; k++) r[k] <= r[k-1];
-      qr <= r[N-2];
+      qr <= r[N-2]; // N 拍延迟，没有重复，qr 相当于r[N-1]
     end
     assign q = qr;
   end

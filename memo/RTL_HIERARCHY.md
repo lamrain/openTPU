@@ -18,23 +18,23 @@ otpu_top (157 LOC)                                        rtl/top/otpu_top.sv
 │   │   ├── otpu_native_dram (508 LOC)                    rtl/mem/otpu_native_dram.sv      AXI=1/2
 │   │   ├── otpu_native_mem (296 LOC)                     sim/verilator/otpu_native_mem.sv AXI=1
 │   │   └── otpu_ldc_mem (340 LOC)                        sim/verilator/otpu_ldc_mem.sv    AXI=2
-│   └── otpu_slice (731 LOC)                              rtl/top/otpu_slice.sv
-│       ├── otpu_seq (616 LOC)                            rtl/seq/otpu_seq.sv
-│       ├── otpu_tmem (547 LOC)                           rtl/mem/otpu_tmem.sv
-│       ├── otpu_actram (134 LOC)                         rtl/mem/otpu_actram.sv
-│       ├── otpu_dma (728 LOC)                            rtl/dma/otpu_dma.sv
-│       ├── otpu_mxu (1090 LOC)                           rtl/mxu/otpu_mxu.sv
+│   └── otpu_slice (731 LOC, LUT ~100000)                 rtl/top/otpu_slice.sv
+│       ├── otpu_seq (616 LOC, LUT: 8000+)                rtl/seq/otpu_seq.sv
+│       ├── otpu_tmem (547 LOC, LUT: 11000+)              rtl/mem/otpu_tmem.sv
+│       ├── otpu_actram (134 LOC, LUT: 1000+)             rtl/mem/otpu_actram.sv
+│       ├── otpu_dma (728 LOC, LUT: 10000+)               rtl/dma/otpu_dma.sv
+│       ├── otpu_mxu (1090 LOC, LUT: 20000+)              rtl/mxu/otpu_mxu.sv
 │       │   ├── otpu_mx_lane (46 LOC)                     rtl/mxu/otpu_mxu.sv
 │       │   ├── otpu_ram_sdp (13 LOC)                     rtl/mxu/otpu_mxu.sv
 │       │   ├── otpu_skew (17 LOC)                        rtl/mxu/otpu_mxu.sv
 │       │   ├── otpu_delay (23 LOC)                       rtl/vpu/otpu_fpipe.sv
 │       │   └── otpu_pe (LOC: 36) / otpu_mxce (LOC: 61)   rtl/tech/xilinx7/otpu_tech_dsp.sv
 |       | 以下包含了 vpu 文件夹所有文件
-│       ├── otpu_quant (584 LOC)                          rtl/vpu/otpu_quant.sv
+│       ├── otpu_quant (584 LOC, LUT: 8000+)              rtl/vpu/otpu_quant.sv
 │       │   ├── otpu_qscale (61 LOC)                      rtl/vpu/otpu_quant.sv
 │       │   ├── otpu_qdly (19 LOC)                        rtl/vpu/otpu_quant.sv
 │       │   └── otpu_fmul (LOC: 17) / fmadd (LOC: 15)     rtl/vpu/otpu_fpipe.sv
-│       └── otpu_vpu (1193 LOC)                           rtl/vpu/otpu_vpu.sv
+│       └── otpu_vpu (1193 LOC, LUT: 38000+)              rtl/vpu/otpu_vpu.sv
 │           ├── otpu_vtree (160 LOC)                      rtl/vpu/otpu_vtree.sv
 │           │   └── otpu_fadd (LOC: 21) / fadd2 (LOC: 25) rtl/vpu/otpu_fpipe.sv
 │           ├── otpu_se_comp (413 LOC)                    rtl/vpu/otpu_se_comp.sv
@@ -231,6 +231,8 @@ otpu_board
 
 ## 8. 技术映射和可替换实现
 
+### 8.1 ASIC 与 YPCB-00338 FPGA 的差异
+
 核心 wrapper module 不一定直接绑定某一种 FPGA primitive。构建目标会选择不同的技术文件：
 
 | 文件 | 主要 module | 用途 |
@@ -242,6 +244,73 @@ otpu_board
 | `rtl/tech/xilinxus/otpu_tech_dsp.sv` | `otpu_pe`、`otpu_mxce`                            | UltraScale/UltraScale+ DSP 映射 |
 
 这些技术文件通常不能同时编译，因为它们定义了同名 module。具体 Makefile/Vivado 目标决定采用哪一套。
+此外，rtl/mem/otpu_dram.sv，rtl/exp/tmem_nocopy/otpu_tmem_model.sv，sim/verilator/下的 sv 文件仅仿真使用。
+
+ASIC `small`/`card` 的 18 个基础 RTL 文件与 `boards/ypcb-00338/rtl.f` 的 26 个手写 RTL 文件中有 15 个相同。其余差异如下：
+
+| ASIC 专用 | FPGA 专用 | 区别 |
+|---|---|---|
+| `rtl/tech/generic/otpu_tech_dsp.sv` | `rtl/tech/xilinx7/otpu_tech_dsp.sv` | 通用运算实现 vs Xilinx DSP48 |
+| `rtl/tech/asic/otpu_tech_ram.sv`    | `rtl/tech/generic/otpu_tech_ram.sv` | SRAM 宏映射 vs FPGA 推断 RAM |
+| `rtl/asic/otpu_asic_top.sv`         | 两个 rtl/boards/ypcb-00338/ 顶层文件  | ASIC block 顶层 vs FPGA 板级系统 |
+
+FPGA 还包含以下七个 shell 和内存适配文件，ASIC 基础列表不包含它们：
+
+```text
+rtl/shell/otpu_ctrl.sv
+rtl/shell/otpu_trace.sv
+rtl/shell/otpu_board.sv
+rtl/mem/otpu_native_dram.sv
+rtl/shell/otpu_afifo.sv
+rtl/shell/otpu_mem_ch.sv
+rtl/shell/otpu_axi_split2.sv
+```
+
+ASIC top 包含一个 slice 和 collective，并对外暴露 slice 的内存接口、控制和状态端口；
+它不包含 FPGA 板级 shell、LiteDRAM、PCIe/XDMA 或 DDR 控制器。
+FPGA 的 `rtl.f` 只列手写 RTL，Vivado 还会单独添加生成的 LiteDRAM HDL、IP wrapper
+和约束。这里比较的是综合输入文件，而不是最终展开或保留的模块。
+
+### 8.2 ASIC 综合 RTL 文件列表
+
+ASIC 没有单独维护的静态 `.f`：`tools/asic/flow.py` 的 `sources(point)` 从
+`opentpu/target.py` 的 core 和技术文件列表组装输入，再追加 ASIC top。
+`asic/nangate45/openlayout/run.sh` 固定使用 `small`，从 prep 生成的
+`build/asic/small/config.mk` 的 `VERILOG_FILES` 读取实际综合输入。
+
+`small` 和 `card` 的基础 RTL 文件相同，按编译顺序、以仓库根目录为基准为：
+
+```text
+rtl/vpu/otpu_fp.sv
+rtl/vpu/otpu_fpipe.sv
+rtl/top/otpu_pkg.sv
+rtl/mem/otpu_tmem.sv
+rtl/mem/otpu_actram.sv
+rtl/seq/otpu_seq.sv
+rtl/vpu/otpu_vtree.sv
+rtl/dma/otpu_dma.sv
+rtl/mxu/otpu_mxu.sv
+rtl/tech/generic/otpu_tech_dsp.sv
+rtl/tech/asic/otpu_tech_ram.sv
+rtl/vpu/otpu_quant.sv
+rtl/vpu/otpu_se_comp.sv
+rtl/vpu/otpu_se_tail.sv
+rtl/vpu/otpu_vpu.sv
+rtl/top/otpu_coll.sv
+rtl/top/otpu_slice.sv
+rtl/asic/otpu_asic_top.sv
+```
+
+实际综合还追加 `build/asic/<point>/src/otpu_sram_map.sv` 和按设计使用的 SRAM 宏生成的 
+`build/asic/<point>/macros/*_bb.v`。相应 LEF、Liberty 是额外工艺依赖，不是 RTL 文件。
+`small-lm3la6` 和 `card-lm3la6` 会将 `otpu_quant`、`otpu_se_comp`、`otpu_se_tail`、`otpu_vpu` 
+替换为 `build/asic/<point>/src/` 中改写流水线深度的副本。
+
+已有对应 prep 结果时，可在仓库根目录查看实际完整输入：
+
+```sh
+sed -n 's/^export VERILOG_FILES = //p' build/asic/small/config.mk | tr ' ' '\n'
+```
 
 ## 9. FPGA 层级
 
@@ -259,21 +328,24 @@ otpu_fpga_top_ld (LOC: 238)                                  rtl/boards/ypcb-003
 ├── otpu_axil_iso (LOC: 87)                                  rtl/shell/otpu_ctrl.sv
 ├── otpu_litedram (generated IP; LOC N/A)                    LiteDRAM DDR3 controller
 ├── otpu_native_sys (LOC: 182)                               rtl/boards/ypcb-00338/otpu_native_sys.sv
-│   ├── otpu_dma_split (LOC: 111)                            rtl/shell/otpu_axi_split2.sv
-│   ├── otpu_mem_ch[2] (LOC: 440 each)                       rtl/shell/otpu_mem_ch.sv
+│   ├── otpu_dma_split (LOC: 111, LUT: 1000+)                rtl/shell/otpu_axi_split2.sv
+│   ├── otpu_mem_ch[2] (LOC: 440 each, LUT: 5000+)           rtl/shell/otpu_mem_ch.sv
 │   └── otpu_board (LOC: 446)                                rtl/shell/otpu_board.sv
 │       ├── otpu_axil_iso (LOC: 87)                          rtl/shell/otpu_ctrl.sv
 │       ├── otpu_ctrl (LOC: 264)                             rtl/shell/otpu_ctrl.sv
 │       ├── otpu_trace (LOC: 217)                            rtl/shell/otpu_trace.sv
 │       ├── otpu_slice[S] (LOC: 731 each)                    rtl/top/otpu_slice.sv
-│       └── collective: otpu_coll (LOC: 159) / bar (LOC: 45) rtl/top/otpu_coll.sv
+│       ├── collective: otpu_coll (LOC: 159) / bar (LOC: 45) rtl/top/otpu_coll.sv
+│       └── otpu_native_dram (508 LOC)                       rtl/mem/otpu_native_dram.sv
 └── board I/O                                                clock / reset / I2C / GPIO / transceiver
 ```
 
 `otpu_fpga_top_ld.sv` 还包含板级时钟缓冲、I/O buffer、生成的 Vivado block design 和 LiteDRAM 连接。
 `otpu_native_sys.sv` 是板级 native memory/system wrapper，
-直接实例化 `otpu_board`、`otpu_dma_split` 和两个 `otpu_mem_ch`，
 负责把 XDMA/board shell 的 native channel 接到实际的 DDR/AXI 系统。
+    `otpu_dma_split`，分出两路 AXI
+    两路 `otpu_mem_ch`，实现 host和 otpu 的请求仲裁和异步处理
+    n_* 接入 otpu_board 的 otpu_native_dram
 
 具体的 `otpu_bd_wrapper` 和 `otpu_litedram` 端口来自 Vivado 生成文件，非手写的 RTL。
 真实板卡路径不经过 `otpu_top`；`otpu_top` 是仿真/核心集成顶层，而板级 shell 直接复用 `otpu_slice`。
@@ -412,33 +484,100 @@ tb_top.sv
 是 `AXI=1/2` 时被 `otpu_top` 条件引用的仿真 memory backend，属于构建支持文件，
 不是 FPGA 板卡的真实 DDR controller。
 
-## 11. 源文件索引
+## 11. 分模块难易程度与入门路线
 
-| 层级/功能 | 文件 |
+> 本节回答“从哪里开始读 RTL”。LOC 沿用本文开头的统计口径（不含仿真专用代码）；
+> 端口数、`if/case` 分支数、`always_ff` 数和子模块实例数是对当前源文件的实测值。
+
+### 11.1 判断难易的四个维度
+
+| 维度 | 说明 | 典型模块 |
+|---|---|---|
+| 代码量           | 决定阅读时间               | `otpu_vpu`、`otpu_mxu` |
+| 分支/状态机       | 决定控制逻辑的理解成本      | `otpu_seq`（176 个分支，全库最高） |
+| `always_ff` 数量 | 决定流水线深度与竞态分析难度 | `otpu_mxu`（45 个） |
+| 子模块依赖        | 决定是否需要先读其它模块    | `otpu_vpu` 依赖 `otpu_se_comp`、`otpu_se_tail` |
+
+单看 LOC 会误判：
+`otpu_seq` 只有 616 行，控制复杂度却是全库最高；`otpu_mxu` 行数最多，难点在流水线对齐而不是分支。
+
+### 11.2 难度分档
+
+| 档 | 模块 | LOC | 端口 | if/case | always_ff | 子实例 |
+|---|---|---:|---:|---:|---:|---:|
+| ★ 原语 | `otpu_ram_sdp`                     | 13 | 7 | 2 | 2 | 0 |
+| | `otpu_fmadd` / `otpu_fmma`               | 15 / 16      | 6 / 7 |   0 |   0 | 3   |
+| | `otpu_fmul` / `otpu_fadd` / `otpu_fadd2` | 17 / 21 / 25 |   5-6 |   1 |   1 | 0-1 |
+| | `otpu_skew` / `otpu_delay`               | 17 / 23      |     4 | 2-4 | 1-2 | 0   |
+| | `otpu_qdly`                              | 19           |     5 |   4 |   2 | 0   |
+| | `otpu_pe` / `otpu_mxce`                  | 36 / 61      | 9 / 6 | 0-1 |   0 | 1-2 |
+| ★★ 小单元 | `otpu_mx_lane`                  | 46      | 7       |  3     | 1 | 4 |
+| | `otpu_coll_bar`                          | 45      | 13      |  6     | 2 | 0 |
+| | `otpu_pump_bank`                         | 50      | 11      |  7     | 6 | 0 |
+| | `otpu_qscale`                            | 61      | 10      |  2     | 2 | 13|
+| | `otpu_dram`                              | 67      | 23      | 11     | 2 | 0 |
+| | `otpu_coll_port` / `otpu_coll_hub`       | 74 / 88 | 20 / 25 | 9 / 11 | 2 | 0 |
+| ★★★ 结构层 | `otpu_actram` | 134 | 28 |  4 | 4 | 2 |
+| | `otpu_top`              | 157 | 13 |  5 | 1 | 7 |
+| | `otpu_coll`             | 159 | 12 | 25 | 4 | 0 |
+| | `otpu_vtree`            | 160 | 14 | 20 | 9 | 6 |
+| ★★★★ 中等 | `otpu_se_tail` | 263 | 45 | 30 | 12 | 18 |
+| | `otpu_se_comp`          | 413 | 46 | 62 | 13 | 5 |
+| | `otpu_native_dram`      | 508 | 45 | 96 | 29 | 0 |
+| | `otpu_quant`            | 584 | 45 | 79 | 22 | 12|
+| ★★★★★ 难 | `otpu_tmem`    | 547  | 38 | 111 | 26 |  3 |
+| | `otpu_dma`              | 728  | 58 |  98 | 20 |  1 |
+| | `otpu_slice`            | 731  | 55 | 141 | 19 |  8 |
+| | `otpu_seq`              | 616  | 52 | 176 |  9 |  2 |
+| | `otpu_mxu`              | 1090 | 60 | 168 | 45 | 17 |
+| | `otpu_vpu`              | 1193 | 52 | 145 | 28 | 26 |
+
+### 11.3 推荐路线
+
+**第 0 步：先读行为参考，不读 RTL。** `opentpu/isasim.py` 是 RTL 的逐位精确参考模型，
+比 RTL 易读得多。先弄清 `LD`、`MM`、`QACT`、`VOP` 的语义，再看 RTL 会顺畅很多。
+配套材料：`docs/isa.md` 和 `rtl/top/otpu_pkg.sv`（只看 opcode 常量、`cmd_t` 与 flags）。
+
+**第 1 步：流水线与存储原语（约 90 行）。** `otpu_skew` → `otpu_delay` → `otpu_ram_sdp`。
+目标：理解使能信号、移位寄存器实现、BRAM 读延迟一拍。这三个是后续所有单元的积木。
+
+**第 2 步：浮点算子（约 100 行）。** `rtl/vpu/otpu_fpipe.sv` 的 `otpu_fmul`、`otpu_fadd`、
+`otpu_fmadd`、`otpu_fmma`，配合 `rtl/vpu/otpu_fp.sv` 的 `q8`、`ftz` 函数。
+目标：fp32 如何拆符号/指数/尾数，`LAT` 参数如何决定插入几级寄存器。
+这是全项目最典型的“用小组件讲清大原理”的部分。
+验证：`pytest tests/test_fp.py`。
+
+**第 3 步：最简存储单元。** `otpu_actram`（134 行）→ `otpu_dram`（67 行）。
+目标：参数化深度、读写端口、行为级延迟模型。`otpu_actram` 是 MXU 的静止操作数存储，规模适中且有实际用途。
+
+**第 4 步：算术单元。** `otpu_mx_lane`（46）→ `otpu_pe` / `otpu_mxce`（技术文件）→ `otpu_vtree`（160）。
+目标：单个 MAC、浮点缩放、树形归约。到 `otpu_vtree` 就开始有 9 个时序块和 20 个分支，是从“原语”过渡到“单元”的分界。
+验证：`pytest tests/test_tech.py`（xilinx7 的 `otpu_mxce` 与 generic 模型对拍）。
+
+**第 5 步：只读连接关系，不深究内部。** `otpu_top` → `otpu_slice`。
+只追实例声明和端口连线，建立“谁连谁”的全景图；此时对照第 1 节的树最有效。
+
+**第 6 步：多 slice 协调。** `otpu_coll_bar`（45，barrier-only）→ `otpu_coll`（159）。
+先看简单的 bar 版本，再看 gather 版本，能清楚看出多出来的仲裁与广播逻辑。
+
+**第 7 步：第一个大模块。** 推荐 `otpu_quant`（584）或 `otpu_mxu`（1090）。
+量化器更自包含（两遍扫描：先求 amax 再量化），适合先攻；
+MXU 有 `memo/OTPU_MXU.md` 逐节对照，读完收益最大。
+
+**第 8 步：最后再碰控制与向量单元。** `otpu_tmem`、`otpu_dma`、`otpu_seq`、`otpu_vpu`
+（含 `otpu_se_comp`、`otpu_se_tail`）。这些需要前面所有背景，尤其 `otpu_seq` 必须先懂指令语义和 scoreboard。
+
+### 11.4 不建议先读的模块
+
+| 模块 | 原因 |
 |---|---|
-| Core top                  | `rtl/top/otpu_top.sv` |
-| Slice integration         | `rtl/top/otpu_slice.sv` |
-| ISA package               | `rtl/top/otpu_pkg.sv` |
-| Collective                | `rtl/top/otpu_coll.sv` |
-| Sequencer                 | `rtl/seq/otpu_seq.sv` |
-| DMA                       | `rtl/dma/otpu_dma.sv` |
-| DRAM models/adapters      | `rtl/mem/otpu_dram.sv`, `rtl/mem/otpu_native_dram.sv` |
-| TMEM / ACT RAM            | `rtl/mem/otpu_tmem.sv`, `rtl/mem/otpu_actram.sv` |
-| MXU                       | `rtl/mxu/otpu_mxu.sv` |
-| VPU pipeline              | `rtl/vpu/otpu_vpu.sv`, `rtl/vpu/otpu_vtree.sv`, `rtl/vpu/otpu_fpipe.sv` |
-| Special functions         | `rtl/vpu/otpu_se_comp.sv`, `rtl/vpu/otpu_se_tail.sv` |
-| Quantizer                 | `rtl/vpu/otpu_quant.sv` |
-| Technology mapping        | `rtl/tech/` |
-| Board shell               | `rtl/shell/`, `rtl/boards/` |
-| Verilator memory backends | `sim/verilator/otpu_native_mem.sv`, `sim/verilator/otpu_ldc_mem.sv` |
+| `otpu_native_dram` | AXI/通道时序细节，与计算原理关联小 |
+| `otpu_tmem`        | bank 冲突、replay、pumped 多端口，是全库最难读的存储件 |
+| `otpu_seq`         | 控制复杂度最高，缺指令背景时无法理解 |
+| `otpu_vpu`         | 依赖 `otpu_se_comp`、`otpu_se_tail` 两条特殊函数路径 |
 
-## 12. 阅读和验证方法
+### 11.5 一点经验
 
-查看一个实例的具体端口连接时，先定位父 module 的实例声明，再跳到目标文件的 `module` 定义。例如：
-
-```sh
-rg -n "otpu_slice|otpu_mxu|otpu_vpu" rtl/top/otpu_top.sv rtl/top/otpu_slice.sv
-rg -n "^module |u_[a-zA-Z0-9_]+" rtl/top rtl/seq rtl/mem rtl/mxu rtl/vpu
-```
-
-实际编译层级还取决于参数（`AXI`、`COLL_GATHER`、`TMEM_IMPL`、`MXU_IMPL`、`HAS_SE` 等）和目标的 source list。
+`otpu_dma`、`otpu_tmem`、`otpu_mxu` 的 LOC 相近，但难点性质不同：
+`dma` 和 `tmem`的难点在协议与竞态，`mxu` 的难点在数值算法与流水线对齐。
+前者适合在理解指令之后读，后者适合在有配套文档时读。
