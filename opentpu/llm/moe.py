@@ -104,8 +104,8 @@ class MoESpec:
             raise ValueError(f"MoE router rule {self.rule!r}")
         if self.act not in ACTS:
             raise ValueError(f"MoE expert activation {self.act!r}")
-        if self.rule == "softmax" and not self.norm:
-            raise ValueError("a softmax router over all experts is not supported (norm=False)")
+        # norm=False with a softmax router is reported by caps.py (Missing/Unsupported), not
+        # refused here, so a config can still be described
 
 
 class ExpertFormat:

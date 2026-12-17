@@ -20,66 +20,18 @@ Phi-3's fused qkv_proj and gate_up_proj are read as separate q/k/v and gate/up p
 """
 from __future__ import annotations
 
-import json
-import math
-from pathlib import Path
-
-from . import formats as FM
-from . import rope_parameters
 from .qwen3 import Spec
 
 MODEL_TYPES = ("llama", "smollm3", "phi3")
 
 
 def spec_from_hf(model_dir) -> Spec:
-    """The qwen3.Spec of a SmolLM3 / Phi-3 / Llama checkpoint, as Hugging Face's modeling code
-    reads its config.json (the RoPE parameters as transformers' standardize_rope_params)."""
-    c = json.loads((Path(model_dir) / "config.json").read_text())
-    mt = c.get("model_type")
-    if mt not in MODEL_TYPES:
-        raise ValueError(f"{model_dir}: model type {mt!r} is not a Llama-like one {MODEL_TYPES}")
-    if c.get("attention_bias") or c.get("mlp_bias"):
-        raise ValueError(f"{model_dir}: attention / MLP biases are not supported")
-    H, nq = c["hidden_size"], c["num_attention_heads"]
-    d = c.get("head_dim") or H // nq
-    L = c["num_hidden_layers"]
-    rp = rope_parameters(c, model_dir, ("default", "longrope"))
-    theta = rp.get("rope_theta", c.get("rope_theta", 10000.0))
-    rotary = int(d * rp.get("partial_rotary_factor", c.get("partial_rotary_factor", 1.0)))
-    kind = rp.get("rope_type", rp.get("type", "default"))
-    extra: dict = {}
-    if kind == "longrope":
-        orig = rp.get("original_max_position_embeddings",
-                      c.get("original_max_position_embeddings"))
-        factor = rp.get("factor") or c["max_position_embeddings"] / orig
-        af = rp.get("attention_factor")
-        if af is None:
-            af = 1.0 if factor <= 1.0 else math.sqrt(1 + math.log(factor) / math.log(orig))
-        extra = dict(rope_div=tuple(float(f) for f in rp["short_factor"]), rope_scale=af,
-                     ctx=orig)
-        if len(extra["rope_div"]) != rotary // 2:
-            raise ValueError(f"{len(extra['rope_div'])} short factors for {rotary // 2} "
-                             f"frequencies")
-    # Phi-3's sliding window (Hugging Face masks the keys at or before q - window; this code
-    # has none): the KV capacity stays within it, where no key is masked
-    window = c.get("sliding_window")
-    if mt == "phi3" and window:
-        extra["ctx"] = min(extra.get("ctx") or window, window)
-    if mt == "smollm3":
-        flags = c.get("no_rope_layers")
-        if flags is None:                               # SmolLM3Config's default
-            n = c.get("no_rope_layer_interval", 4)
-            flags = [int((i + 1) % n != 0) for i in range(L)]
-        extra["nope"] = tuple(i for i, f in enumerate(flags) if not f)
-        if c.get("use_sliding_window"):
-            raise ValueError(f"{model_dir}: sliding-window attention is not supported")
-    eos = c.get("eos_token_id")
-    g = Path(model_dir) / "generation_config.json"
-    if g.exists():
-        eos = json.loads(g.read_text()).get("eos_token_id", eos)
-    return Spec(hidden=H, layers=L, n_q=nq, n_kv=c["num_key_value_heads"], head_dim=d,
-                ffn=c["intermediate_size"], vocab=c["vocab_size"], eps=c["rms_norm_eps"],
-                theta=theta, tied=c.get("tie_word_embeddings", False),
-                bos=c.get("bos_token_id"), eos=tuple(eos) if isinstance(eos, list) else (eos,),
-                qk_norm=False, rotary=0 if rotary == d else rotary, embed="int8",
-                mix=FM.mix_for(c), **extra)
+    """The qwen3.Spec of a SmolLM3 / Phi-3 / Llama checkpoint (arch.discover_hf reads its
+    config.json; L1.5)."""
+    from .arch import discover_hf
+    from . import caps
+    a = discover_hf(model_dir)
+    if a.family != "llama":
+        raise ValueError(f"{model_dir}: not a Llama-like checkpoint ({a.family})")
+    caps.require(a)
+    return a.to_spec()

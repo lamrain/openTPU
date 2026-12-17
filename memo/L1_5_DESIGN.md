@@ -131,7 +131,7 @@ tests/
 
 | 路径 | 职责 | 估计行数 | 验收 |
 |---|---|---|---|
-| `opentpu/llm/arch.py`      | `ArchSpec` 定义；`discover_hf(dir)`；预留 `discover_gguf(md)`            | ~250 | 5 家族 golden 逐位一致 |
+| `opentpu/llm/arch.py`      | `ArchSpec`；config 的唯一读者 | 376（已实现） | `to_spec()` 与旧 `from_hf` 逐字段一致 |
 | `opentpu/llm/caps.py`      | `CAPS` 能力表；`Ready/Missing/Unsupported`；`check(spec, cfg) -> Report` | ~200 | 11 处拒绝点全部可由 `Report` 报出 |
 | `opentpu/llm/templates.py` | `ArchSpec.template` → 运行时模块                                         | ~80  | 4 个模板各命中一次 |
 | `tools/check_model.py`     | CLI `otpu-check-model`                                                 | ~200 | 对 5 家族与 1 个合成不支持模型给正确结论 |
@@ -143,7 +143,7 @@ tests/
 
 | 路径:行 | 改动 | 估计行数 |
 |---|---|---|
-| `opentpu/llm/qwen3.py:61-140`       | `Spec` / `from_hf` / `check` 迁到 `arch.py`；此处改为 `Spec.from_arch(discover_hf(dir))` 委托 | −80 / +10 |
+| `opentpu/llm/qwen3.py:96`           | 只把 `from_hf` 改为 `discover_hf(dir).to_spec()`；`Spec` 字段与 `check(cfg)` 仍留在 runtime 模块 | −16 / +7 |
 | `opentpu/llm/lfm2.py:115`           | `from_hf` 改为委托；`:132` 的 raise 迁入 `caps.py` | −60 / +5 |
 | `opentpu/llm/qwen35.py:152`         | 同上 | −70 / +5 |
 | `opentpu/llm/gemma4.py:171`         | 同上；`:181/:188/:204` 三处 raise 迁入 `caps.py` | −90 / +5 |
@@ -202,14 +202,15 @@ class ArchSpec:
 
 ```python
 def discover_hf(model_dir) -> ArchSpec:
-    """只读 config.json + 模块树（meta device），不加载权重。"""
+    """只读 config.json；不加载权重、不建模型、不跑前向。"""
 ```
 
 探测来源两类，优先级从高到低：
 1. **config 字段**（快、稳定）：`hidden_size` / `num_hidden_layers` / `rope_theta` / `hidden_act` / `sliding_window` …
 2. **模块树反射**（补 config 缺失）：`named_modules()` 里找 `self_attn.q_norm` → `qk_norm=True`；`q_proj.bias is not None` → `attn_bias=True`
 
-> 反射用 `init_empty_weights()` / `torch.device("meta")`，**不加载权重、不跑前向**，毫秒级。
+> **阶段 1 只实现第 1 类**：纯 `config.json` 解析，不 import `torch`，测试可在只含 `config.json` 的 fixture 上离线跑。
+> 第 2 类（meta device 反射）尚未实现，`--no-meta` 因此暂时没有对应代码；若确有字段只能从模块获得，再单独加。
 
 ---
 
@@ -262,8 +263,9 @@ TEMPLATES = {
 def match(a: ArchSpec) -> types.ModuleType: ...
 ```
 
-模板由 `discover_hf` 根据**模块树**判定（有 `conv` → `conv`；有 `linear_attn` → `hybrid_linear`；有 `experts` → `moe`），
-**不再由 `model_type` 字符串判定**。这是 L1.5 的核心收益：Qwen4 只要结构没变，`model_type` 叫什么都不影响。
+**阶段 1 的现状**：`arch.py` 里是两张静态表——`TEMPLATE`（family → dense / conv / hybrid_linear）与 `SPEC_CLASS`
+（family → Spec 类），由 `family_of(config)` 按 `model_type` 判家族，`ArchSpec.template` 即取自 `TEMPLATE`。
+按**模块树**判模板尚未实现，等 `caps.py` / `templates.py` 落地时再定；在此之前不要假定"只改 `model_type` 就能接入新架构"。
 
 ---
 
@@ -309,24 +311,41 @@ python3 tools/validate.py --model qwen3
 python3 tools/validate.py --model lfm2 --wformat fp4 --head-format int8
 ```
 
-产出：`memo/l15_baseline.md`（记录输出/耗时） ｜ **回滚点**：`git tag l15-baseline`
+产出：`memo/l15_baseline.md`（记录输出/耗时） ｜ **回滚点**：`git tag l1_5-baseline`（已打）
 
-### 阶段 1：`arch.py` + golden（2 天）
+### 阶段 1：`arch.py` + golden（2 天）—— 已完成
 
-- 新建 `opentpu/llm/arch.py`（只做 `discover_hf`）
-- 新建 `tests/test_arch.py`：5 家族 golden **逐位**比对
-- 改 5 处 `from_hf` → `Spec.from_arch(discover_hf(...))`
+- 新建 `opentpu/llm/arch.py`：`ArchSpec` + 5 个家族适配器 `_kw_*` + `discover_hf(dir)` + `to_spec()`
+- 新建 `tests/test_arch.py`：27 条（等价性 ×2、特征位 ×5、核心字段、模板、6 条拒绝路径）
+- 新建离线固件 `tests/fixtures/arch/{qwen3,lfm2,qwen35,gemma4,llama}/config.json` 与 `golden.json`
+- 5 处 `from_hf`（qwen3 / lfm2 / qwen35 / gemma4 / llama）改为 `discover_hf(...).to_spec()`
 
 ```bash
-pytest -q tests/test_arch.py                          # 必须全绿
+pytest -q tests/test_arch.py                          # 27 passed（约 0.5 s，无 torch 依赖）
 pytest -q tests/test_qwen3.py tests/test_lfm2.py      # 数值必须不变
 ```
 
-**回滚点**：`git tag l15-p1`（行为零变化）
+**回滚点**：`git tag l1_5-p1`（行为零变化）
+
+#### `arch.py` 的作用
+
+`arch.py` 是 `config.json` 的唯一读者：从里面取出维度（hidden / layers / heads / head_dim / ffn / vocab）、归一化与 RoPE 参数、
+逐层类型（conv / full / linear）、停止符与 tied embedding，以及 MoE、KV 共享、per-layer 覆盖这类结构字段，装进 `ArchSpec`。
+它把原先散在 5 个家族文件里的同类解析收拢到一处，家族文件只留下"怎么跑"（`Spec` 的字段与 `check`、`Image`、`Engine`、kernels），
+所以结构不变的 checkpoint 只需改这一层。
+
+`ArchSpec` 是**数据**，不是检查器：`extra["spec"]` 保存该家族 `Spec` 的构造参数，`to_spec()` 只做 `Spec(**kw)`、不再读文件，
+因此特征位判错也不会改变构建结果——"行为逐字段不变"由 `golden.json` 比对证明。真正的"能不能跑"由阶段 2 的 `caps.check` 回答。
+
+| | 输入 | 回答的问题 |
+|---|---|---|
+| `discover_hf` | 只有 `config.json` | 这个模型**是什么**（window=512、softcap=30、template=dense） |
+| `caps.check` | `ArchSpec` + 硬件 `cfg` | 这个**机器**能不能跑、缺什么（同一模型在 m4 / m8 上结论不同） |
 
 ### 阶段 2：`caps.py` + `check_model.py`（2 天）
 
 - 新建 `caps.py`，把 1.3 表中 11 处 raise 迁入
+  （阶段 1 已把这些 raise 从各家族搬进 `arch.py` 的 `_kw_*`，阶段 2 再从那里迁出为能力表条目）
 - 新建 `tests/test_caps.py`：每个 `Missing`/`Unsupported` 都有一条**能触发它的合成 config**
 - 新建 `tools/check_model.py`
 
@@ -377,7 +396,7 @@ python3 tools/check_model.py models/Qwen3-0.6B --json
 
 | 测试 | 状态 | 内容 |
 |---|---|---|
-| `tests/test_arch.py`          | 新增 | 5 家族 `discover_hf` golden 逐位一致 |
+| `tests/test_arch.py`          | 新增 | `to_spec()` 与旧 `from_hf` 逐字段一致 |
 | `tests/test_caps.py`          | 新增 | 每个缺失特征有可触发它的合成 config |
 | `tests/test_arch_variants.py` | 新增 | 翻转单个特征位（如加 `attn_bias`），探测器必须识别 |
 | `tests/test_qwen3.py` 等 6 个  | **复用** | 数值回归；阶段 1/3/4 每步必跑 |
@@ -411,7 +430,7 @@ python3 tools/check_model.py models/Qwen3-0.6B --json
 | 阶段 | 工时 | 产出 | 判据 |
 |---|---|---|---|
 | 0 | 0.5 d | 基线快照 + tag | validate 输出可复现 |
-| 1 |   2 d | `arch.py` + `test_arch.py` | 5 家族 golden 一致 |
+| 1 |   2 d | `arch.py` + `test_arch.py` | `to_spec()` 与旧 `from_hf` 逐字段一致 |
 | 2 |   2 d | `caps.py` + `check_model.py` | 11 处拒绝可报出 |
 | 3 |   1 d | `dense.py` 改名 + 兼容壳 | 全量 pytest 绿 |
 | 4 |   1 d | `templates.py` + `load_spec` | `if/elif` 链被删除 |

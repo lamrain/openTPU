@@ -1,0 +1,217 @@
+{
+ "LFM2.5-230M": {
+  "bos": 1,
+  "conv_k": 3,
+  "embed": "f32",
+  "eos": [
+   7
+  ],
+  "eps": 1e-05,
+  "ffn": 2560,
+  "formats": "",
+  "head_dim": 64,
+  "hidden": 1024,
+  "kinds": [
+   "conv",
+   "conv",
+   "attn",
+   "conv",
+   "attn",
+   "conv",
+   "attn",
+   "conv",
+   "attn",
+   "conv",
+   "attn",
+   "conv",
+   "attn",
+   "conv"
+  ],
+  "mix": "",
+  "moe": null,
+  "n_kv": 8,
+  "n_q": 16,
+  "theta": 1000000.0,
+  "tied": true,
+  "vocab": 65536
+ },
+ "Qwen3-0.6B": {
+  "bos": 151643,
+  "ctx": 0,
+  "embed": "f32",
+  "eos": [
+   151645,
+   151643
+  ],
+  "eps": 1e-06,
+  "ffn": 3072,
+  "formats": "",
+  "head_dim": 128,
+  "hidden": 1024,
+  "layers": 28,
+  "mix": "",
+  "n_kv": 8,
+  "n_q": 16,
+  "nope": [],
+  "qk_norm": true,
+  "qk_smooth": true,
+  "rope_div": [],
+  "rope_scale": 1.0,
+  "rotary": 0,
+  "theta": 1000000,
+  "tied": true,
+  "vocab": 151936
+ },
+ "gemma4": {
+  "bos": 2,
+  "ckpt_layers": null,
+  "embed": "int8",
+  "eos": [
+   1,
+   106
+  ],
+  "eps": 1e-06,
+  "expert_ffn": 0,
+  "experts": 0,
+  "ffn": [
+   6144,
+   6144
+  ],
+  "fit_formats": "head=fp4,gateup@0-0=fp4",
+  "formats": "",
+  "global_head_dim": 512,
+  "global_rot": 64,
+  "global_theta": 1000000.0,
+  "head_dim": 256,
+  "hidden": 1536,
+  "k_eq_v": false,
+  "k_rows": false,
+  "kinds": [
+   "sliding",
+   "full"
+  ],
+  "kv_src": [
+   0,
+   1
+  ],
+  "mix": "",
+  "n_kv": 1,
+  "n_kv_global": 0,
+  "n_q": 8,
+  "ple_dim": 512,
+  "softcap": 30.0,
+  "theta": 10000.0,
+  "tied": true,
+  "top_k": 0,
+  "vocab": 262144,
+  "window": 512
+ },
+ "lfm2": {
+  "bos": 1,
+  "conv_k": 3,
+  "embed": "f32",
+  "eos": [
+   7
+  ],
+  "eps": 1e-05,
+  "ffn": 3072,
+  "formats": "",
+  "head_dim": 64,
+  "hidden": 1024,
+  "kinds": [
+   "conv",
+   "attn"
+  ],
+  "mix": "",
+  "moe": null,
+  "n_kv": 8,
+  "n_q": 16,
+  "theta": 1000000.0,
+  "tied": true,
+  "vocab": 65536
+ },
+ "llama": {
+  "bos": 128000,
+  "ctx": 0,
+  "embed": "int8",
+  "eos": [
+   128001
+  ],
+  "eps": 1e-05,
+  "ffn": 8192,
+  "formats": "",
+  "head_dim": 128,
+  "hidden": 2048,
+  "layers": 2,
+  "mix": "",
+  "n_kv": 4,
+  "n_q": 16,
+  "nope": [],
+  "qk_norm": false,
+  "qk_smooth": true,
+  "rope_div": [],
+  "rope_scale": 1.0,
+  "rotary": 0,
+  "theta": 500000.0,
+  "tied": false,
+  "vocab": 128256
+ },
+ "qwen3": {
+  "bos": 151643,
+  "ctx": 0,
+  "embed": "f32",
+  "eos": [
+   151645
+  ],
+  "eps": 1e-06,
+  "ffn": 3072,
+  "formats": "",
+  "head_dim": 128,
+  "hidden": 1024,
+  "layers": 2,
+  "mix": "",
+  "n_kv": 8,
+  "n_q": 16,
+  "nope": [],
+  "qk_norm": true,
+  "qk_smooth": true,
+  "rope_div": [],
+  "rope_scale": 1.0,
+  "rotary": 0,
+  "theta": 1000000.0,
+  "tied": true,
+  "vocab": 151936
+ },
+ "qwen35": {
+  "conv_k": 4,
+  "embed": "f32",
+  "eos": [
+   248046,
+   248044
+  ],
+  "eps": 1e-06,
+  "ffn": 3072,
+  "formats": "",
+  "head_dim": 128,
+  "hidden": 1024,
+  "kinds": [
+   "linear",
+   "attn"
+  ],
+  "lin_dk": 128,
+  "lin_dv": 128,
+  "lin_heads": 16,
+  "lin_kheads": 16,
+  "mix": "",
+  "moe": null,
+  "mtp": false,
+  "n_kv": 4,
+  "n_q": 16,
+  "pair_loop": null,
+  "qk_share": null,
+  "rope_dim": 128,
+  "theta": 10000000.0,
+  "tied": true,
+  "vocab": 248320
+ }
+}

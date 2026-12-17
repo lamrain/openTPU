@@ -150,37 +150,14 @@ class Spec:
 
     @staticmethod
     def from_hf(model_dir) -> "Spec":
-        top = json.loads((Path(model_dir) / "config.json").read_text())
-        c = top.get("text_config", top)
-        rope = rope_parameters(c, model_dir)        # (mRoPE: 1-D RoPE for text)
-        d = c.get("head_dim") or c["hidden_size"] // c["num_attention_heads"]
-        eos = c.get("eos_token_id")             # (a null one: the default's)
-        eos = tuple(e for e in (eos if isinstance(eos, list) else [eos]) if e is not None) \
-            or (248044,)
-        moe = None
-        if "num_experts" in c:                  # Qwen3.5-MoE: softmax top-k, a shared expert
-            moe = MO.MoESpec(E=c["num_experts"], k=c["num_experts_per_tok"],
-                             ffn=c["moe_intermediate_size"], rule="softmax",
-                             norm=c.get("norm_topk_prob", True),
-                             shared=c["shared_expert_intermediate_size"])
-            # (MoESpec.hint, the router's prefetch hint before each mixer, stays off: on the
-            # card it lost 5% against none, docs/offload.md 12.5)
-        return Spec(hidden=c["hidden_size"],
-                    kinds=tuple(ATTN if t == "full_attention" else LIN for t in c["layer_types"]),
-                    n_q=c["num_attention_heads"], n_kv=c["num_key_value_heads"], head_dim=d,
-                    rope_dim=int(d * rope.get("partial_rotary_factor", 1.0)),
-                    lin_heads=c["linear_num_value_heads"], lin_dk=c["linear_key_head_dim"],
-                    lin_dv=c["linear_value_head_dim"],
-                    ffn=moe.shared if moe is not None else c["intermediate_size"],
-                    vocab=c["vocab_size"], conv_k=c.get("linear_conv_kernel_dim", 4),
-                    eps=c.get("rms_norm_eps", 1e-6), theta=rope.get("rope_theta", 1e7),
-                    tied=top.get("tie_word_embeddings", c.get("tie_word_embeddings", True)),
-                    eos=(248046,) + tuple(e for e in eos if e != 248046),   # <|im_end|> first
-                    lin_kheads=c["linear_num_key_heads"], moe=moe,
-                    # a MoE's DRAM beside its layers is expert slots: its table int8 at any size
-                    embed="int8" if moe is not None
-                    or 4 * c["vocab_size"] * c["hidden_size"] > EMBED_F32_MAX else "f32",
-                    mix=FM.mix_for(c))
+        """The Spec of a Qwen3.5 checkpoint (arch.discover_hf reads its config.json; L1.5)."""
+        from .arch import discover_hf
+        from . import caps
+        a = discover_hf(model_dir)
+        if a.family != "qwen35":
+            raise ValueError(f"{model_dir}: not a Qwen3.5 checkpoint ({a.family})")
+        caps.require(a)
+        return a.to_spec()
 
     def check(self, cfg: Config) -> None:
         S, D = cfg.S, cfg.D

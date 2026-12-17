@@ -94,24 +94,14 @@ class Spec:
 
     @staticmethod
     def from_hf(model_dir) -> "Spec":
-        c = json.loads((Path(model_dir) / "config.json").read_text())
-        rp = rope_parameters(c, model_dir)          # (Qwen3's YaRN: not supported)
-        if c.get("use_sliding_window"):
-            raise ValueError(f"{model_dir}: sliding-window attention is not supported")
-        if c.get("attention_bias"):
-            raise ValueError(f"{model_dir}: attention biases are not supported")
-        eos = c.get("eos_token_id", 151645)
-        g = Path(model_dir) / "generation_config.json"
-        if g.exists():
-            eos = json.loads(g.read_text()).get("eos_token_id", eos)
-        return Spec(hidden=c["hidden_size"], layers=c["num_hidden_layers"],
-                    n_q=c["num_attention_heads"], n_kv=c["num_key_value_heads"],
-                    head_dim=c.get("head_dim") or c["hidden_size"] // c["num_attention_heads"],
-                    ffn=c["intermediate_size"], vocab=c["vocab_size"], eps=c["rms_norm_eps"],
-                    theta=rp.get("rope_theta") or c.get("rope_theta") or 10000.0,
-                    tied=c.get("tie_word_embeddings", True),
-                    bos=c.get("bos_token_id", 151643),
-                    eos=tuple(eos) if isinstance(eos, list) else (eos,), mix=FM.mix_for(c))
+        """The Spec of a Qwen3 checkpoint (arch.discover_hf reads its config.json; L1.5)."""
+        from .arch import discover_hf
+        from . import caps
+        a = discover_hf(model_dir)
+        if a.family != "qwen3":
+            raise ValueError(f"{model_dir}: not a Qwen3 checkpoint ({a.family})")
+        caps.require(a)
+        return a.to_spec()
 
     def check(self, cfg: Config) -> None:
         S, D = cfg.S, cfg.D

@@ -46,6 +46,6 @@ otpu_slice 能先让你看到一个计算 slice 由哪些单元构成，以及�
 model.to("opentpu") 直接支持最复杂，属于通用框架，先支持torch.conv / linear等算子更简单
 PyTorch 和 openTPU 编译器之间的适配层。更具体地说，它负责把 PyTorch 计算图转换成 openTPU 能理解的计算描述
 llama.cpp 属于推理框架，可以看作等同 PyTorch
-ggml 后端相当于要取代当前软件栈的编译器比较合理
+ggml 后端可以继承当前的 ol 语言开发
 ggml 用软件实现了一堆 kernel，NVIDIA GPU和Apple metal 属于通用处理器，可以执行
 llama.cpp 确实有 CANN 后端（ggml-cann），支持 Ascend NPU，对接了自己的算子库即 kernel

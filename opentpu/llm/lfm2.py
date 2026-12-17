@@ -113,39 +113,14 @@ class Spec:
 
     @staticmethod
     def from_hf(model_dir) -> "Spec":
-        c = json.loads((Path(model_dir) / "config.json").read_text())
-        ff = c["intermediate_size"]
-        if c.get("block_auto_adjust_ff_dim"):        # as Lfm2MLP sizes it
-            ff = int(2 * ff / 3)
-            if c.get("block_ffn_dim_multiplier") is not None:
-                ff = int(c["block_ffn_dim_multiplier"] * ff)
-                m = c["block_multiple_of"]
-                ff = m * ((ff + m - 1) // m)
-        eos = c.get("eos_token_id", 7)
-        g = Path(model_dir) / "generation_config.json"
-        if g.exists():
-            eos = json.loads(g.read_text()).get("eos_token_id", eos)
-        rope = rope_parameters(c, model_dir)
-        moe = None
-        if c.get("model_type") == "lfm2_moe":
-            if not c.get("use_expert_bias", True):
-                raise ValueError("LFM2-MoE without the expert bias is not supported")
-            moe = MO.MoESpec(E=c["num_experts"], k=c["num_experts_per_tok"],
-                             ffn=c["moe_intermediate_size"], first=c["num_dense_layers"],
-                             norm=c.get("norm_topk_prob", True),
-                             scale=c.get("routed_scaling_factor", 1.0))
-        return Spec(hidden=c["hidden_size"],
-                    kinds=tuple(ATTN if t == "full_attention" else CONV for t in c["layer_types"]),
-                    n_q=c["num_attention_heads"], n_kv=c["num_key_value_heads"],
-                    head_dim=c.get("head_dim") or c["hidden_size"] // c["num_attention_heads"],
-                    ffn=ff, vocab=c["vocab_size"], conv_k=c.get("conv_L_cache", 3),
-                    eps=c.get("norm_eps", 1e-5),
-                    theta=rope.get("rope_theta", c.get("rope_theta", 1e6)),
-                    tied=c.get("tie_word_embeddings", c.get("tie_embedding", True)),
-                    bos=c.get("bos_token_id", 1),
-                    eos=tuple(eos) if isinstance(eos, list) else (eos,), moe=moe,
-                    # a MoE's DRAM beside its layers is expert slots: its table int8
-                    embed="int8" if moe is not None else "f32", mix=FM.mix_for(c))
+        """The Spec of an LFM2 checkpoint (arch.discover_hf reads its config.json; L1.5)."""
+        from .arch import discover_hf
+        from . import caps
+        a = discover_hf(model_dir)
+        if a.family != "lfm2":
+            raise ValueError(f"{model_dir}: not an LFM2 checkpoint ({a.family})")
+        caps.require(a)
+        return a.to_spec()
 
     def check(self, cfg: Config) -> None:
         S, D = cfg.S, cfg.D

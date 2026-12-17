@@ -169,68 +169,14 @@ class Spec:
 
     @staticmethod
     def from_hf(model_dir) -> "Spec":
-        top = json.loads((Path(model_dir) / "config.json").read_text())
-        c = top.get("text_config", top)
-        L = c["num_hidden_layers"]
-        kinds = tuple(FULL if t == "full_attention" else SLIDE for t in c["layer_types"])
-        # the global layers' head size and KV heads: global_head_dim / num_global_key_value_
-        # heads (the checkpoint's config), or per-layer overrides (transformers >= 5.17's)
-        over = {int(i): v for i, v in (c.get("per_layer_config") or {}).items()}
-        if any(kinds[i] != FULL or set(v) - {"head_dim", "num_key_value_heads"}
-               for i, v in over.items()):
-            raise ValueError(f"per-layer config {over} is not supported")
-        # (HF: num_global_key_value_heads only with attention_k_eq_v)
-        kev = bool(c.get("attention_k_eq_v"))
-        gkv = {v.get("num_key_value_heads") for v in over.values()} | \
-            {c.get("num_global_key_value_heads") if kev else None}
-        gkv -= {None}
-        if len(gkv) > 1 or (not kev and gkv - {c["num_key_value_heads"]}):
-            raise ValueError(f"global layers' KV heads {sorted(gkv)} are not supported")
-        gds = {v["head_dim"] for v in over.values() if "head_dim" in v}
-        if len(gds) > 1:
-            raise ValueError(f"global layers with different head sizes {sorted(gds)}")
-        first = L - c.get("num_kv_shared_layers", 0)
-        src = tuple(i if i < first else max(j for j in range(first) if kinds[j] == kinds[i])
-                    for i in range(L))
-        wide = c.get("use_double_wide_mlp", False)
-        ff = c["intermediate_size"]
-        rp = c.get("rope_parameters") or {}
-        g, s = rp.get("full_attention", {}), rp.get("sliding_attention", {})
-        gd = c.get("global_head_dim") or (gds.pop() if gds else c["head_dim"])
-        if g.get("rope_type", "proportional") != "proportional" or \
-                s.get("rope_type", "default") != "default":
-            raise ValueError("RoPE types other than default (sliding) / proportional (global)")
-        if c.get("hidden_activation", "gelu_pytorch_tanh") != "gelu_pytorch_tanh":
-            raise ValueError(f"activation {c['hidden_activation']} is not gelu_tanh")
-        moe = c.get("enable_moe_block", False)
-        # the stop ids: <eos>, <turn|> (a turn's end) and the generation config's, as Hugging
-        # Face's generate stops (the instruct checkpoints': <|tool_response>, 50, too)
-        eos, gc = [], Path(model_dir) / "generation_config.json"
-        for e in (c.get("eos_token_id", 1), 106,
-                  json.loads(gc.read_text()).get("eos_token_id") if gc.exists() else None):
-            eos += e if isinstance(e, list) else [] if e is None else [e]
-        # int8 layers that do not fit: the head and the gate / up projections of the first
-        # half of the layers with their own K / V in fp4 (gemma-4-E4B-it's: the MLPs of the
-        # second half cost it the most; a third loop, 2-row prompt runs; docs/formats.md)
-        fit = f"head=fp4,gateup@0-{first // 2 - 1}=fp4" if first > 1 else "head=fp4"
-        if moe:                 # a MoE's DRAM beside its layers is expert slots (Image experts)
-            fit = ""
-        return Spec(hidden=c["hidden_size"], kinds=kinds, kv_src=src,
-                    ffn=tuple(2 * ff if wide and i >= first > 0 else ff for i in range(L)),
-                    n_q=c["num_attention_heads"], n_kv=c["num_key_value_heads"],
-                    head_dim=c["head_dim"], global_head_dim=gd, vocab=c["vocab_size"],
-                    ple_dim=c["hidden_size_per_layer_input"], window=c["sliding_window"],
-                    theta=s.get("rope_theta", 1e4), global_theta=g.get("rope_theta", 1e6),
-                    global_rot=int(g.get("partial_rotary_factor", 1.0) * gd // 2),
-                    eps=c.get("rms_norm_eps", 1e-6),
-                    softcap=c.get("final_logit_softcapping"),
-                    tied=top.get("tie_word_embeddings", c.get("tie_word_embeddings", True)),
-                    bos=c.get("bos_token_id", 2),
-                    eos=tuple(dict.fromkeys(eos)), fit_formats=fit, mix=FM.mix_for(c),
-                    n_kv_global=gkv.pop() if gkv else 0, k_eq_v=kev,
-                    experts=c["num_experts"] if moe else 0,
-                    top_k=c["top_k_experts"] if moe else 0,
-                    expert_ffn=c["moe_intermediate_size"] if moe else 0, k_rows=moe)
+        """The Spec of a Gemma 4 checkpoint (arch.discover_hf reads its config.json; L1.5)."""
+        from .arch import discover_hf
+        from . import caps
+        a = discover_hf(model_dir)
+        if a.family != "gemma4":
+            raise ValueError(f"{model_dir}: not a Gemma 4 checkpoint ({a.family})")
+        caps.require(a)
+        return a.to_spec()
 
     def check(self, cfg: Config) -> None:
         D = cfg.D

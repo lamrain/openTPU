@@ -24,14 +24,14 @@ def model_dir(name) -> Path:
     return ROOT / "models" / MODELS[name] if name in MODELS else Path(name)
 
 
-def rope_parameters(c: dict, model_dir, types=("default",)) -> dict:
+def rope_parameters(c: dict, model_dir, types=()) -> dict:
     """A config's RoPE parameters as transformers reads them (rope_scaling, then
-    rope_parameters over it). A RoPE type outside `types` is refused: Hugging Face's YaRN,
-    linear or dynamic scaling change the frequencies or cos / sin, the outputs with them."""
+    rope_parameters over it). `types`, when given, is the set this reader accepts; an empty
+    tuple (the default) leaves the decision to caps.py, so discovery can describe the model."""
     rp = dict(c.get("rope_scaling") or {})
     rp.update(c.get("rope_parameters") or {})
     kind = rp.get("rope_type", rp.get("type", "default"))
-    if kind not in types:
+    if types and kind not in types:
         raise ValueError(f"{model_dir}: RoPE type {kind!r} is not supported")
     return rp
 
