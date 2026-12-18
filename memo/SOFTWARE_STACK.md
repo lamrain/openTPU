@@ -11,7 +11,7 @@ Hugging Face 模型/权重
 opentpu.llm          Spec + Engine: 模型 image、权重/KV cache、prefill/decode 编排        
         |
         v
-opentpu.kernels      attention、MLP、RoPE、RMSNorm、DeltaNet 等算子
+opentpu.kernels      attention、MLP、RoPE、RMSNorm、DeltaNet 等算子实现
         |
         v
 opentpu.language     Triton 风格 Python DSL：Tile、dot、load、store、range
@@ -43,7 +43,7 @@ Python 位精确模拟器    SV 硬件模型      FPGA BoardBackend
 - 把 attention、MLP、RoPE、RMSNorm、卷积或 DeltaNet 等模型结构映射到 openTPU kernel；
 - 选择 int8、int4、FP4 或混合权重格式。
 
-一次 decoder layer 大致会被拆成：
+一次 decoder layer 在逻辑上包含如下步骤：
 
 ```text
 RMSNorm -> Q/K/V projection -> RoPE -> attention -> output projection
@@ -186,9 +186,9 @@ opentpu/isasim.py
         -> isasim.Machine(...).run()
 ```
 
-这里 `isa.py` 负责生成和编码程序，`isasim.py` 负责执行程序；前者不运行模型，后者通常也不重新编译 kernel。
+这里 `isa.py` 负责生成和编码程序，`isasim.py` 负责执行程序。
 RTL 和真实 FPGA 则复用由 `isa.py` 编码出的同一份 program 和相同的 DRAM image：
-RTL 由 SystemVerilog sequencer 执行，FPGA 由真实 sequencer 执行，`isasim.py` 作为 Python 参考执行器执行。
+RTL 由 SystemVerilog sequencer 执行，FPGA 由真实 sequencer 执行，`isasim.py` 作为参考模型执行。
 
 因此三者的职责可以概括为：
 
@@ -228,7 +228,7 @@ GATHER
 
 因此 ISA simulator 同时承担快速功能模型、设备侧 golden、RTL 对照基准和板卡验证基准的角色。
 
-## 8. RTL 与 Verilator (推测是 backend=rtl 的描述)
+## 8. RTL 与 Verilator (backend=rtl 的描述)
 
 RTL 顶层是 `rtl/top/otpu_top.sv`，下面连接多个 `otpu_slice` 和 `otpu_coll`。一个 slice 包含：
 
@@ -264,8 +264,7 @@ AXI=2：接近板卡 LiteDRAM channel 的模型
 ```text
 Host --PCIe--> Xilinx XDMA
                  |-- AXI-Lite -> 控制寄存器
-                 |-- AXI master -> DDR3 channel 0/1
-                                      -> openTPU RTL
+                 |-- AXI master -> DDR3 channel 0/1 -> openTPU RTL
 ```
 
 主机运行一次程序时通常会：

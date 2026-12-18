@@ -2,7 +2,6 @@
 (gemma4.py) and the Llama-likes SmolLM3 and Phi-3 / Phi-4-mini (llama.py, on Qwen3's code)."""
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,22 +36,13 @@ def rope_parameters(c: dict, model_dir, types=()) -> dict:
 
 
 def load_spec(path):
-    """The Spec of a Hugging Face checkpoint directory, chosen by its config's model_type."""
-    t = json.loads((Path(path) / "config.json").read_text()).get("model_type")
-    if t == "qwen3":
-        from .qwen3 import Spec
-    elif t in ("lfm2", "lfm2_moe"):
-        from .lfm2 import Spec
-    elif t in ("qwen3_5", "qwen3_5_text", "qwen3_5_moe", "qwen3_5_moe_text"):
-        from .qwen35 import Spec
-    elif t == "minicpmv4_7":            # (qwen35's Spec with the vision side)
-        from .minicpmv import Spec
-    elif t in ("gemma4", "gemma4_text"):
-        from .gemma4 import Spec
-    else:
-        from .llama import MODEL_TYPES, spec_from_hf
-        if t in MODEL_TYPES:
-            return spec_from_hf(path)
-        raise ValueError(f"{path}: model type {t!r} is not supported (qwen3, lfm2, qwen3_5 and "
-                         f"their MoE variants, gemma4, minicpmv4_7, {', '.join(MODEL_TYPES)})")
-    return Spec.from_hf(path)
+    """The Spec of a Hugging Face checkpoint directory: discover -> caps.require -> template.
+
+    The model_type dispatch lives in arch.discover_hf (config -> ArchSpec) and the runtime
+    module choice in templates (ArchSpec.template -> module); load_spec has no model_type
+    dispatch of its own.
+    """
+    from . import arch, caps, templates
+    a = arch.discover_hf(path)
+    caps.require(a)
+    return templates.build(a, path)

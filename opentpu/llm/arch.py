@@ -39,6 +39,7 @@ def _rope_raw(c: dict) -> tuple[dict, str]:
 QWEN35_TYPES = ("qwen3_5", "qwen3_5_text", "qwen3_5_moe", "qwen3_5_moe_text")
 LFM2_TYPES = ("lfm2", "lfm2_moe")
 GEMMA4_TYPES = ("gemma4", "gemma4_text")
+MINICPMV_TYPES = ("minicpmv4_7",)
 
 # the runtime each family's Spec is built from, and the template (templates.py) it runs on
 SPEC_CLASS = {"qwen3": "qwen3", "llama": "qwen3", "lfm2": "lfm2", "qwen35": "qwen35",
@@ -66,7 +67,7 @@ class ArchSpec:
 
     # ---- the feature flags (caps.py judges these; templates.py picks the runtime)
     family: str = ""
-    template: str = "dense"      # dense | conv | hybrid_linear
+    template: str = "dense"      # dense | conv | hybrid_linear | vision
     act: str = "silu"            # silu | gelu_tanh
     qk_norm: bool = False
     attn_bias: bool = False
@@ -310,9 +311,12 @@ _KW = {"qwen3": _kw_qwen3, "llama": _kw_llama, "lfm2": _kw_lfm2, "qwen35": _kw_q
 
 
 def family_of(config: dict) -> str:
-    """The family of a config's model_type (as llm/__init__.py:load_spec dispatches)."""
+    """The family of a config's model_type (the language model of a vision checkpoint is
+    its text_config's family)."""
     from .llama import MODEL_TYPES
     t = config.get("model_type")
+    if t in MINICPMV_TYPES and isinstance(config.get("text_config"), dict):
+        return family_of(config["text_config"])
     if t == "qwen3":
         return "qwen3"
     if t in LFM2_TYPES:
@@ -355,7 +359,8 @@ def _gemma_rules(c: dict, kw: dict) -> dict:
             "rope_s": s.get("rope_type", "default"), "act_raw": act_raw, "act_ok": act_ok}
 
 
-def _describe(family: str, kw: dict, origin: str, c: dict) -> ArchSpec:
+def _describe(family: str, kw: dict, origin: str, c: dict,
+              template: str | None = None) -> ArchSpec:
     """The common core and the flags over one family's kwargs (the exact values stay in
     extra["spec"]: a flag is for reporting and for choosing the runtime)."""
     ffn = kw["ffn"]
@@ -401,7 +406,7 @@ def _describe(family: str, kw: dict, origin: str, c: dict) -> ArchSpec:
         eps=float(kw.get("eps") or 0.0), theta=float(kw.get("theta") or 0.0),
         tied=bool(kw.get("tied", True)), bos=int(kw.get("bos") or 0),
         eos=tuple(kw.get("eos") or ()),
-        family=family, template=TEMPLATE[family],
+        family=family, template=template or TEMPLATE[family],
         act=act,
         # qwen3.Spec's own default is True (its from_hf passes no qk_norm); the Llama-likes
         # pass False and the other families have no q / k norm at all
@@ -444,9 +449,13 @@ def _describe_unknown(c: dict, origin: str) -> ArchSpec:
 def discover_hf(model_dir) -> ArchSpec:
     """config.json -> ArchSpec (no weights, no torch, no forward)."""
     top = _config(model_dir)
-    family = family_of(top)
+    vision = top.get("model_type") in MINICPMV_TYPES
+    c = top.get("text_config", top) if vision else top
+    family = family_of(c)
     if family == "unknown":
         return _describe_unknown(top, model_dir)
-    c = top.get("text_config", top) if family in ("qwen35", "gemma4") else top
+    if family in ("qwen35", "gemma4"):
+        c = top.get("text_config", c)
     _, kw = _KW[family](model_dir)
-    return _describe(family, kw, model_dir, c)
+    return _describe(family, kw, model_dir, c,
+                     template="vision" if vision else None)

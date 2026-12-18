@@ -1,4 +1,10 @@
-"""Qwen3 dense decoder (e.g. Qwen3-0.6B / 1.7B) on openTPU.
+"""Qwen3 dense decoder (e.g. Qwen3-0.6B / 1.7B) and openTPU's shared dense primitives.
+
+This module keeps the original `qwen3.py` name (L1.5 stage 3): it is both the Qwen3 runtime and
+the shared execution-primitive layer for the other LLM families (`llama.py`, `lfm2.py`,
+`qwen35.py`, `gemma4.py`, `mtp.py`, `tiled.py`, `prefill.py` import `_attention`, `_lm_head`,
+`Image`, `RunRows`, `Engine` and friends from here). Do not rename or split it without migrating
+all external references in opentpu/host, serve, tools and tests.
 
 Pieces:
   Spec              model dimensions (from a Hugging Face config.json)

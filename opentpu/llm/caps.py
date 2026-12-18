@@ -38,13 +38,13 @@ class Unsupported:
 # uses that feature. Some keys (act, template) are Ready for supported values and reported as
 # unsupported for a value outside the supported set; the report notes name the exact value.
 CAPS = {
-    "template": Ready("dense | conv | hybrid_linear"),
+    "template": Ready("dense | conv | hybrid_linear | vision"),
     "act": Ready("silu; Gemma 4: gelu_tanh"),
     "qk_norm": Ready("RMSNorm on q and k heads"),
     "softcap": Ready("final logit softcapping"),
     "attn_bias": Missing("kernels/lib.py", "rope/rmsnorm 折叠 bias", "~10 行"),
-    "window": Missing("dense.py", "mask 生成加窗口", "~30 行"),
-    "per_layer": Missing("dense.py", "per-layer 覆盖", "~40 行"),
+    "window": Missing("qwen3.py", "mask 生成加窗口", "~30 行"),
+    "per_layer": Missing("qwen3.py", "per-layer 覆盖", "~40 行"),
     "rope_scaling": Unsupported("rope_parameters() 只接受 default/longrope"),
     "moe_bias": Missing("moe.py", "expert bias 路由", "~20 行"),
     "moe_norm": Unsupported("a softmax router over all experts is not supported (norm=False)"),

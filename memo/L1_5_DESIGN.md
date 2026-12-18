@@ -97,7 +97,7 @@
 | 轴 | 内容 | 归宿 |
 |---|---|---|
 | **轴 1 架构描述** | config → `ArchSpec`，"支持吗"                               | `arch.py` + `caps.py` |
-| **轴 2 执行原语** | `_attention` / `_lm_head` / `Image` / `RunRows` / `Engine` | `dense.py`（由 `qwen3.py` 改名而来） |
+| **轴 2 执行原语** | `_attention` / `_lm_head` / `Image` / `RunRows` / `Engine` | `qwen3.py`（共享原语，**保持原名**） |
 | **轴 3 模型特有** | LFM2 的 conv、Qwen3.5 的 DeltaNet、Gemma4 的 PLE             | 各家族文件**原地不动** |
 
 ### 目录变化
@@ -109,13 +109,11 @@ opentpu/llm/                      opentpu/llm/
   qwen3.py     3349 行（混合）       arch.py       ★新  ~250 行
   llama.py       85 行              caps.py       ★新  ~200 行
   lfm2.py      1012 行              templates.py  ★新  ~80 行
-  qwen35.py    2614 行              dense.py      ← qwen3.py 改名（执行原语）
-  gemma4.py    2004 行              qwen3.py      ← 改为 re-export 兼容层 ~15 行
-  minicpmv.py  1337 行              llama.py / lfm2.py / qwen35.py / gemma4.py
-  moe.py       1298 行              ← 改 import 来源 + from_arch 委托
-  mtp.py / tiled.py / prefill.py    moe.py / mtp.py / tiled.py / prefill.py
-  batch.py / generate.py            ← 改 import 来源
-  formats.py / snapshot.py          formats.py / snapshot.py  ← 不动
+  qwen35.py    2614 行              qwen3.py      ← 保持原名（共享原语 + Qwen3）
+  gemma4.py    2004 行              llama.py / lfm2.py / qwen35.py / gemma4.py
+  minicpmv.py  1337 行              moe.py / mtp.py / tiled.py / prefill.py
+  moe.py       1298 行              batch.py / generate.py
+  mtp.py / tiled.py / prefill.py    formats.py / snapshot.py
 tools/
   check_model.py ─────────────────  check_model.py  ★新  ~200 行
 docs/
@@ -149,8 +147,8 @@ tests/
 | `opentpu/llm/gemma4.py:171`         | 同上；`:181/:188/:204` 三处 raise 迁入 `caps.py` | −90 / +5 |
 | `opentpu/llm/llama.py:34`           | 改为委托；`:42/:75` raise 迁入 `caps.py` | −15 / +5 |
 | `opentpu/llm/__init__.py:load_spec` | `if/elif` 链改为 `discover_hf → check → TEMPLATES.match` | −12 / +8 |
-| `opentpu/llm/qwen3.py`（阶段 3 后）   | 改为 re-export 兼容层 | ~15 |
-| `moe.py` / `mtp.py` / `tiled.py` / `prefill.py` / `lfm2.py` / `qwen35.py` / `gemma4.py` | `from .qwen3 import …` → `from .dense import …` | 各 1-3 行 |
+| `opentpu/llm/qwen3.py`（阶段 3）     | **保持原名**；docstring 明确共享执行原语职责；不拆 `dense.py`、不建兼容壳 | 文档级 |
+| `moe.py` / `mtp.py` / `tiled.py` / `prefill.py` / `lfm2.py` / `qwen35.py` / `gemma4.py` | **保持** `from .qwen3 import …` 不变（避免大面积 import 迁移） | 0 |
 
 ---
 
@@ -229,8 +227,8 @@ CAPS = {
     "qk_norm":      Ready(),
     "softcap":      Ready(),
     "attn_bias":    Missing("kernels/lib.py", "rope/rmsnorm 折叠 bias", "~10 行"),
-    "window":       Missing("dense.py", "mask 生成加窗口", "~30 行"),
-    "per_layer":    Missing("dense.py", "per-layer 覆盖", "~40 行"),
+    "window":       Missing("qwen3.py", "mask 生成加窗口", "~30 行"),
+    "per_layer":    Missing("qwen3.py", "per-layer 覆盖", "~40 行"),
     "rope_scaling": Unsupported("rope_parameters() 只接受 default/longrope"),
     ...
 }
@@ -254,18 +252,22 @@ class Report:
 
 ```python
 TEMPLATES = {
-    "dense":         ".dense",      # qwen3 / llama-like
+    "dense":         ".qwen3",      # qwen3 / llama-like（阶段 3 调整：保持 qwen3.py 原名）
     "conv":          ".lfm2",       # LFM2（短卷积 + attention 混合）
     "hybrid_linear": ".qwen35",     # DeltaNet + attention
-    "moe":           ".moe",        # 稀疏专家
-    "vision":        ".minicpmv",   # 视觉侧
+    "vision":        ".minicpmv",   # 视觉侧（语言模型仍是 qwen35 的 Spec）
 }
 def match(a: ArchSpec) -> types.ModuleType: ...
+def build(a: ArchSpec, path) -> Spec: ...
 ```
 
-**阶段 1 的现状**：`arch.py` 里是两张静态表——`TEMPLATE`（family → dense / conv / hybrid_linear）与 `SPEC_CLASS`
-（family → Spec 类），由 `family_of(config)` 按 `model_type` 判家族，`ArchSpec.template` 即取自 `TEMPLATE`。
-按**模块树**判模板尚未实现，等 `caps.py` / `templates.py` 落地时再定；在此之前不要假定"只改 `model_type` 就能接入新架构"。
+**阶段 4 的现状**：`arch.py` 的 `TEMPLATE`（family → dense / conv / hybrid_linear）决定
+`ArchSpec.template`；`templates.py` 只负责 `template → runtime module`。`load_spec` 改为
+`discover_hf → caps.require → templates.build`，不再按 `model_type` 维护 if/elif 链。
+MiniCPM-V 的顶层 `model_type=minicpmv4_7` 由 `arch.discover_hf` 从其 `text_config` 识别语言模型
+（family=qwen35），`template` 标为 `vision`，由 `templates.build` 调用 `minicpmv.Spec.from_hf`。
+按**模块树**判模板仍未实现；接入新架构仍需在 `arch.py` 的 `family_of` / `_KW` 与
+`templates.py` 注册（阶段 5 的 checklist 会列出）。
 
 ---
 
@@ -357,27 +359,42 @@ python3 tools/check_model.py models/LFM2.5-230M     # 应报 conv 模板
 
 **回滚点**：`git tag l15-p2`
 
-### 阶段 3：`qwen3.py` → `dense.py`（1 天）
+### 阶段 3：保留 `qwen3.py` 原名，明确共享原语边界（调整方案，0.5 天）
+
+原计划把 `qwen3.py` 改名为 `dense.py` 并保留 `qwen3.py` 兼容壳；实际检索发现
+`qwen3.py` 被 `opentpu/host`、`serve`、`tools`、`tests` 等大量直接引用，改名只会增加
+兼容层与 import 风险，不带来可维护性收益。**调整后的阶段 3：**
+
+- **不改名、不拆文件**：不新增 `dense.py`，`qwen3.py` 保持原名与原实现；
+- `qwen3.py` 同时承担轴 2 的共享执行原语（`_attention` / `_lm_head` / `Image` /
+  `RunRows` / `Engine`）与 Qwen3 的 `Spec`/实现；在模块 docstring 中明确这一职责边界；
+- 各家族模块继续使用 `from .qwen3 import ...`，不迁移私有 import（避免大面积改动）；
+- `caps.py` 的 `Missing` 文件目标从原计划的 `dense.py` 改为 `qwen3.py`；
+- 设计文档同步移除 `git mv` / 兼容壳 / `from .dense import` 相关要求。
 
 ```bash
-git mv opentpu/llm/qwen3.py opentpu/llm/dense.py
-# 新建 opentpu/llm/qwen3.py（~15 行 re-export 兼容层）
-# 改 8 处 import：lfm2 / qwen35 / gemma4 / moe / mtp / tiled / prefill / llama
-pytest -q
+pytest -q tests/test_arch.py tests/test_caps.py
+# 定向导入/行为冒烟，不跑长时间全量测试
+python3 -c "from opentpu.llm import qwen3, load_spec; print(qwen3.Spec)"
 ```
-
-**为什么 `git mv` 而非复制**：保留 blame 历史。
-**为什么保留 `qwen3.py` 壳**：`tools/`、`tests/`、`opentpu/host/` 的 import 不会断。
 
 **回滚点**：`git tag l15-p3`
 
 ### 阶段 4：`templates.py` + `load_spec` 改造（1 天）
 
-- 新建 `templates.py`
-- `__init__.py:load_spec` 的 `if/elif` 链 → `discover_hf → check → TEMPLATES.match`
+目的是把“架构发现”和“运行时模块选择”彻底分开：
+arch.py 决定 ArchSpec.template，templates.py 决定该模板对应哪个运行时模块。
+
+- 新建 `templates.py`：`TEMPLATES`（`dense→.qwen3`、`conv→.lfm2`、`hybrid_linear→.qwen35`、
+  `vision→.minicpmv`）、`match(a)`、`build(a, path)`
+- `__init__.py:load_spec` 的 `if/elif` 链 → `discover_hf → caps.require → templates.build`
+- `arch.discover_hf` 识别 MiniCPM-V 的顶层 `model_type=minicpmv4_7`：从其 `text_config` 取
+  language model 家族（qwen35），模板标为 `vision`，由 `templates.build` 调用
+  `minicpmv.Spec.from_hf`（保持多模态路径不断）
+- 定向验证，不跑长时间全量 pytest：
 
 ```bash
-pytest -q
+pytest -q tests/test_arch.py tests/test_caps.py tests/test_templates.py
 python3 tools/check_model.py models/Qwen3-0.6B --json
 ```
 
@@ -411,7 +428,7 @@ python3 tools/check_model.py models/Qwen3-0.6B --json
 |---|---|
 | 只移动"描述"与"原语"，不动"数值" | 19 K 行已验证 bit-exact，是最贵的资产 |
 | 每搬一个函数，跑一次对应家族测试 | 有现成测试，别浪费 |
-| 追求"新增模型不碰 `dense.py`"，不追求"完美分层" | 过度抽象会让设备程序路径难追 |
+| 追求"新增模型不碰 `qwen3.py` 的共享原语"，不追求"完美分层" | 过度抽象会让设备程序路径难追 |
 | 每阶段一个 commit + tag | 独立可回滚 |
 | 不顺手改数值实现 | 任何数值变化单独成 PR |
 
@@ -420,7 +437,7 @@ python3 tools/check_model.py models/Qwen3-0.6B --json
 | `transformers` 版本漂移改模块名 | 每个特征位写多条命名模式；config 优先 |
 | `trust_remote_code`（新架构 transformers 不认） | 隔离进程 import；失败降级 `--no-meta`（仅 config） |
 | 探测器漏一个特征位 → 静默算错 | golden 测试 + `compare_hf.py` 数值对拍兜底 |
-| `git mv` 后外部 import 断裂 | 保留 `qwen3.py` 兼容壳；`pytest -q` 全量验证 |
+| 大量外部引用 `qwen3` | 保持 `qwen3.py` 原名，不引入兼容壳；import 零迁移风险 |
 | 阶段 2 的 raise 迁移改错语义 | 测试先行：先写 `test_caps.py`，再删旧 raise |
 
 ---
@@ -432,15 +449,15 @@ python3 tools/check_model.py models/Qwen3-0.6B --json
 | 0 | 0.5 d | 基线快照 + tag | validate 输出可复现 |
 | 1 |   2 d | `arch.py` + `test_arch.py` | `to_spec()` 与旧 `from_hf` 逐字段一致 |
 | 2 |   2 d | `caps.py` + `check_model.py` | 11 处拒绝可报出 |
-| 3 |   1 d | `dense.py` 改名 + 兼容壳 | 全量 pytest 绿 |
-| 4 |   1 d | `templates.py` + `load_spec` | `if/elif` 链被删除 |
+| 3 | 0.5 d | `qwen3.py` 保留原名 + 共享原语边界 | 定向测试绿、import 不断裂 |
+| 4 |   1 d | `templates.py` + `load_spec` | `load_spec` if/elif 链被删除；4 个模板各命中一次 |
 | 5 |   1 d | `docs/arch.md` | checklist 可照做 |
 
 **总验收（L1.5 完成）**：
 1. `otpu-check-model` 对 5 个现有家族全部报 `ok`
 2. `pytest -q tests/` 与阶段 0 基线**逐项一致**
 3. 模拟「新增 Qwen4」：复制 Qwen3 config 改名为 qwen4 → `otpu-check-model` 报"0 行改动可运行"
-4. `opentpu/llm/` 中**无任何** `from .qwen3 import`（兼容壳自身除外）
+4. `qwen3.py` 保持原名；外部/内部 `from .qwen3 import` 均不断裂，且不新增 `dense.py`
 
 ---
 
